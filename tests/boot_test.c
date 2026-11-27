@@ -2379,8 +2379,9 @@ static int fdrf_round_trip(void)
         ok &= proj_slot[2].rsv_mo[i] == 0;
     return (int)ok && bank_events_eq(&mo.b, &want) && proj_slot[2].magic == PROJ_MAGIC && proj_slot[2].lk_n == 5u &&
            sizeof(project_t) == 3840u && sizeof proj_slot[2].rsv_mo + sizeof proj_slot[2].xp + sizeof proj_slot[2].xp2 +
-                   sizeof proj_slot[2].xp3 == 504u &&
-           sizeof proj_slot[2].xp == 56u && sizeof proj_slot[2].xp2 == 32u && sizeof proj_slot[2].xp3 == 16u && !proj_slot[2].var_len &&
+                   sizeof proj_slot[2].xp3 + sizeof proj_slot[2].xp4 + sizeof proj_slot[2].xg == 504u &&
+           sizeof proj_slot[2].xp == 56u && sizeof proj_slot[2].xp2 == 32u && sizeof proj_slot[2].xp3 == 16u &&
+           sizeof proj_slot[2].xp4 == 72u && sizeof proj_slot[2].xg == 11u && !proj_slot[2].var_len &&
            !proj_slot[2].var_link && str_eq(ui.msg, "LOADED");
 }
 static void fdre_of_live(project_ve_t *v)            /* the live state as 0.23.3 saved it ("FDRE") */
@@ -2857,7 +2858,7 @@ int main(void)
           last_project_old_record_no_flash());
     check("last project: lowcut's bits keep SPEAKER EQ, the slot and the Bluetooth bytes", last_project_bits());
     check("FDRF: motion, locks and PLAY bits through a save and a load (the project record 3840 B, 504 B reserved: xp, "
-          "xp2, the rest 0)",
+          "xp2, xp3, the strip's xp4 and xg, the rest 0)",
           fdrf_round_trip());
     check("FDRF: an FDRE record (0.23.3) migrates: its motion as motion events, PLAY bits, every knob and step",
           fdre_migrates());

@@ -6,8 +6,13 @@
 #include <string.h>
 #include <math.h>
 #include <unistd.h>
+#ifdef __APPLE__
 #include <libproc.h>
 #include <sys/resource.h>
+#else                                                /* Linux (CI): the instruction counter through perf_event_open */
+#include <linux/perf_event.h>
+#include <sys/syscall.h>
+#endif
 #define __attribute__(x)
 #define memset felucca_memset
 #define memcpy felucca_memcpy
@@ -68,6 +73,7 @@ static void host_reset_fx(void)                     /* FX buses, master, slicer,
     memset(sl, 0, sizeof sl);
     memset(sl_buf, 0, sizeof sl_buf);
     memset(ins, 0, sizeof ins);                     /* the INSERTs (insert.c) at rest */
+    memset(&mb, 0, sizeof mb);                      /* the master bus (strip.c, the sampler fork) at rest */
     lim_env = LIM_T;
     lc_l1 = lc_l2 = lc_r1 = lc_r2 = dc_l = dc_r = dce_l = dce_r = 0;
     memset(lce, 0, sizeof lce);
@@ -167,6 +173,7 @@ static uint32_t hit_age(const track_t *t)          /* changes on every hit of t 
     return a;
 }
 
+#ifdef __APPLE__
 static uint64_t instr_now(void)
 {
     struct rusage_info_v4 ri;
@@ -174,3 +181,25 @@ static uint64_t instr_now(void)
         return ri.ri_instructions;
     return 0;
 }
+#else
+/* Linux: user-space instructions of this thread (perf_event_open); 0 where the machine has no counter (a VM without a
+ * PMU: the cost checks are then skipped, as on a Mac without one; tools/cost_grind.sh measures them with callgrind) */
+static uint64_t instr_now(void)
+{
+    static int fd = -2;
+    uint64_t c = 0;
+    if (fd == -2) {
+        struct perf_event_attr a;
+        memset(&a, 0, sizeof a);
+        a.type = PERF_TYPE_HARDWARE;
+        a.size = sizeof a;
+        a.config = PERF_COUNT_HW_INSTRUCTIONS;
+        a.exclude_kernel = 1;
+        a.exclude_hv = 1;
+        fd = (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
+    }
+    if (fd < 0 || read(fd, &c, sizeof c) != (ssize_t)sizeof c)
+        return 0;
+    return c;
+}
+#endif

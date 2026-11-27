@@ -104,10 +104,10 @@ firmware ([below](#back-to-the-official-firmware)).
 
 | Button | Opens |
 | --- | --- |
-| **HOME** | two modes: **TRACKS** (levels, lengths, pans; the selected track's steps on the keys) and **HOME** (the scope, the selected track's first four knobs, the keys play the tracks; SELECT on to the compressor's pages). A HOME tap on HOME switches between them; from any other screen it opens the one last shown. Power-on: TRACKS. Hold HOME for the menu |
+| **HOME** | two modes: **TRACKS** (levels, lengths, pans; the selected track's steps on the keys) and **HOME** (the scope, the selected track's first four knobs, the keys play the tracks; SELECT on to the compressor's pages, then the master bus': M.EQ, GLUE, M.OUT). A HOME tap on HOME switches between them; from any other screen it opens the one last shown. Power-on: TRACKS. Hold HOME for the menu |
 | **EDIT** | the selected track's sound: its model and knobs (on HOME, EDIT, FX and LFO the selected track's key is lit; a white key F3..F4 selects its track) |
 | **SEQ** | the steps on the white keys (a short tap: on / off, on the release; hold a step 0.3 s: an off step turns on at once, an on step stays as it is; while held KNOB 1 / 2 / 3 / 4: PROB / RATCH / ACCENT (right on, left off) / NUDGE, on STEP, PATTERN, MOTION, SONG and TRACKS alike (the page's own knobs rest while a step is held); hold OCT+ and tap a step: its accent; OCT+ alone / OCT-: the bank), then PATTERN, MOTION and SONG (each tap on its release); held: the TOOLS screen ([step tools](#step-tools): copy and paste steps, pages, selections, DUPLICATE, CLEAR) |
-| **FX** | FILTER, FX (the sends), INSERT (and SRR), SLICER and RESON; hold it for PERFORM |
+| **FX** | FILTER, FX (the sends), INSERT (and SRR), SLICER, RESON, then PUNCH and EQ ([channel strip](#channel-strip-punch-eq-and-the-master-bus)); hold it for PERFORM |
 | **ARP** | Grids |
 | **LFO** | the track's two LFOs, side by side on every page (LFO 1 on KNOB 1-2, LFO 2 on KNOB 3-4), then DEST: 4 slots, each a source (LFO 1 / LFO 2), a destination knob (the engine's knobs, LVL, PAN, the RESON and FILTER knobs, SRR, DST, the CHO / DLY / REV sends, the INSERT's MIX and its A B C) and its own depth |
 | **REC** | on TRACKS: arms / disarms the selected track for recording (`T3 REC ARMED` / `T3 REC OFF`; during REC ALL: REC ALL ends, the selected track armed). On every other screen: REC ALL on / off (every track armed, each white key records its own track; off: the arm state from before back). It never starts play: PLAY does. On STEP with KEYS on and stopped: step record. Held on a SEQ page: CLEAR TRACK; on SONG: DELETE ROW / CLEAR SONG |
@@ -311,6 +311,36 @@ Samples tab ([below](#web-editor)): it never writes past a slot's limit. Don't u
 Felucca's tools: an 80 KiB upload there overwrites the variations or the lock banks. (If shortening USR2 ever fails,
 `USR2 CLAMP FAILED` shows at power-on and SAVE says `USR2 ERROR: NO SAVE` until the next power-on; the editor then
 refuses uploads to that slot too.)
+
+### Channel strip: PUNCH, EQ and the master bus
+
+Added by this sampler fork (`firmware/src/strip.c`), for beats of chopped breaks that should sound compressed and
+punchy. Every knob below at its power-on value is OFF and costs nothing: a project from before plays bit for bit as it
+did, and loads with all of it off.
+
+Per track the sound runs: RESON, FILTER, SRR → **PUNCH** → DIST → INSERT → **EQ** → SLICER → LVL, PAN, sends.
+
+- **FX › PUNCH 1/2**: **PUNCH** (OFF / ON; on 6 tracks at most: a 7th says `PUNCH: 6 TRACKS MAX`), **ATK** (−100 %
+  softer hit … +100 % up to +12 dB on the first milliseconds), **SUS** (−100 % tighter tail … +100 % longer tail),
+  **COMP** (a light 3:1 compressor that lets the hit through: its threshold falls to −18 dB, half of the reduction comes
+  back as makeup). **PUNCH 2/2**: **MIX** (dry / processed). The screen shows the gain PUNCH applies right now and a hit's
+  envelope before (dotted) and after.
+- **FX › EQ**: **HPF** (OFF, 20 Hz … 2 kHz), **LOW** shelf (±12 dB around 150 Hz), **HIGH** shelf (±12 dB around 4 kHz),
+  **LPF** (200 Hz … 20 kHz, OFF at the top); 12 dB / octave filters, both at once. The screen draws the curve.
+- **HOME › M.EQ** (SELECT on from the COMP pages, HOME 4/6): the master's **LOW**, **MID**, **FREQ** (the MID's centre,
+  200 Hz … 5 kHz; LOW below FREQ / 3, HIGH above FREQ × 3) and **HIGH**, ±12 dB each.
+- **HOME › GLUE** (5/6): a stereo bus compressor: **THRSH** (−36 … 0 dBFS), **RATIO** (OFF, 1.02 … 20 : 1), **ATK**
+  (0.1 … 100 ms), **REL** (30 ms … 2 s); the screen shows the gain reduction and the curve.
+- **HOME › M.OUT** (6/6): **MKUP** (0 … +18 dB), **DRIVE** (OFF, 0 … +18 dB into the clipper) and **CLIP** (SOFT tanh /
+  HARD); the clip sits at the limiter's threshold, so the limiter after it has little left to do.
+
+The master bus takes the mix before the MASTER level, so the volume knob never changes how it compresses. The track
+knobs (not PUNCH's ON, which is capped like RESON's MODEL) take MOTION, step locks and MIDI LEARN like the others; the
+master bus' knobs, like the other globals (COMP, DLY, REVERB), are set on the panel or from the web editor. All of it
+is saved with the project. CPU, on the FM-1 (host instructions, `tools/cost_grind.sh`, scaled by docs/PERFORMANCE.md's
+calibration): PUNCH ≈ 0.7 % a track, the EQ ≈ 1.4 % a track with all four stages, the master bus ≈ 4.7 % with all of it;
+a beat of 8 samples ≈ 24 %, with PUNCH on 6 tracks, the EQ on all 8 and the whole master bus ≈ 45 % (the FM-1 sheds a
+voice above 85 %).
 
 ### Samples: SLOT, START, END
 

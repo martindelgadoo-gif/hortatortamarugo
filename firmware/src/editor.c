@@ -345,6 +345,13 @@ static int ed_set(uint32_t cmd, const ed_knob_t *x, uint32_t scope, uint32_t id,
             return 1;
         }
     }
+    if (id == P_PON && v != t->p[P_PON]) {         /* strip.c: PUNCH on PUNCH_MAXTRK tracks at most */
+        const char *why = punch_refused(t, t->p[P_PON], v);
+        if (why) {
+            ed_fail(cmd, ED_E_REFUSED, ED_D_NONE, why);
+            return 1;
+        }
+    }
     if ((id >= P_SLEN && id <= P_SSWING) || id == P_SRC) {
         if (chain_busy())
             return 0;                      /* PATTERN while a song plays: its rows' */

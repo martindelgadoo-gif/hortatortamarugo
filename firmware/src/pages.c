@@ -6,7 +6,7 @@
 enum { FAM_HOME, FAM_SND, FAM_LAY, FAM_FX, FAM_SEQ, FAM_GLO, FAM_SAVE, FAM_GRIDS, FAM_LFO, FAM_MIX, FAM_COUNT };
 enum { SC_TRACK, SC_GLOBAL, SC_GRID, SC_MIX };   /* knobs edit: the selected track, song.g, the STEP grid, the mixer */
 enum { GR_NONE, GR_MODEL, GR_FX, GR_SLCR, GR_GRID, GR_STEPS, GR_SLOTS, GR_MIX, GR_GRIDS, GR_COMP, GR_LFO, GR_RESON, GR_MOTION, GR_SONG, GR_FILTER,
-       GR_LDEST, GR_INSERT, GR_DLY, GR_REV, GR_CHO };
+       GR_LDEST, GR_INSERT, GR_DLY, GR_REV, GR_CHO, GR_PUNCH, GR_EQ, GR_MBUS };   /* (appended: the editor gets the ids) */
 
 #define SND_SLOT 0xC0u                            /* EDIT page ids: SND_SLOT + n = the track's n-th sound knob */
 #define SND_N 20u                                 /* .. at most: 5 SOUND pages (the fifth the SAMPLE model's only) */
@@ -35,8 +35,14 @@ static const page_t PAGES[] = {
     {"SLICER", FAM_FX, SC_TRACK, GR_SLCR, {P_SLCR, P_SLPAT, P_SLRATE, P_SLDEPTH}},
     {"RESON", FAM_FX, SC_TRACK, GR_RESON, {P_RMODEL, P_RTUNE, P_RDECAY, P_RMIX}},
     {"RESON", FAM_FX, SC_TRACK, GR_RESON, {P_RTONE, P_RSTRCT, P_RPOS, P_RKEY}},   /* STRCT: CHORD on CHORD; KEYF */
+    {"PUNCH", FAM_FX, SC_TRACK, GR_PUNCH, {P_PON, P_PATK, P_PSUS, P_PCOMP}},   /* strip.c: before DIST; ON 6 tracks max */
+    {"PUNCH", FAM_FX, SC_TRACK, GR_PUNCH, {P_PMIX, 0xFF, 0xFF, 0xFF}},
+    {"EQ", FAM_FX, SC_TRACK, GR_EQ, {P_EHPF, P_ELOW, P_EHIGH, P_ELPF}},   /* strip.c: after the INSERT */
     {"COMP", FAM_HOME, SC_GLOBAL, GR_COMP, {G_CSRC, G_CTHR, G_CRAT, G_CREL}},   /* HOME 2/3; keys: DUCK per track */
-    {"COMP", FAM_HOME, SC_GLOBAL, GR_COMP, {G_CATK, G_CKNEE, G_CMKUP, G_CGHOST}},   /* HOME 3/3 */
+    {"COMP", FAM_HOME, SC_GLOBAL, GR_COMP, {G_CATK, G_CKNEE, G_CMKUP, G_CGHOST}},   /* HOME 3/6 */
+    {"M.EQ", FAM_HOME, SC_GLOBAL, GR_MBUS, {G_MLOW, G_MMID, G_MFRQ, G_MHIGH}},   /* the master bus (strip.c): HOME 4/6 */
+    {"GLUE", FAM_HOME, SC_GLOBAL, GR_MBUS, {G_BTHR, G_BRAT, G_BATK, G_BREL}},   /* HOME 5/6 */
+    {"M.OUT", FAM_HOME, SC_GLOBAL, GR_MBUS, {G_BMKUP, G_BDRV, G_BCLIP, 0xFF}},   /* HOME 6/6: then the limiter */
     {"STEP", FAM_SEQ, SC_GRID, GR_GRID, {0xFF, 0xFF, 0xFF, 0xFF}},   /* KNOB 1: bank */
     {"PATTERN", FAM_SEQ, SC_TRACK, GR_STEPS, {P_SLEN, P_SDIV, P_SSWING, P_SRC}},
     {"MOTION", FAM_SEQ, SC_TRACK, GR_MOTION, {0xFF, 0xFF, 0xFF, 0xFF}},   /* PLAY EVENT - CLEAR (motion.c) */

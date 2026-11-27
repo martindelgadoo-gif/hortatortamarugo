@@ -5,6 +5,15 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+## 1.1.0 - 2026-11-27
+
+- **Channel strip (the sampler fork)**: per track **PUNCH** (a transient shaper and a light compressor: ATK, SUS,
+  COMP, MIX; on 6 tracks at most) before DIST and an **EQ** (HPF, LOW and HIGH shelves, LPF) after the INSERT, on new FX
+  pages; a **master bus** before the limiter (3-band EQ, a GLUE compressor with its makeup, a soft or hard clipper with
+  DRIVE) on HOME 4/6 to 6/6. All off by default: older projects load and sound as before. The track knobs take MOTION,
+  step locks and MIDI LEARN; everything is saved in the project (FDRG's reserved area: xp4 and xg). The web editor's
+  project files know them.
+
 ## 1.0.1 - 2026-11-03
 
 - **Newer FM-1s save again**: FM-1s sold recently come with a different flash chip of the same size. Hortator now

@@ -64,8 +64,9 @@ int main(void)
     static const char *const FMT[] = {"INT", "PCT", "BIPCT", "TIME", "LFOHZ", "CUTOFF", "DB", "SEMI", "ENUM", "BPM",
                                       "NOTE", "ONOFF", "OCT", "STEPS", "CTHR", "CRAT", "CATK", "CREL", "CMKUP",
                                       "LRATE1", "LRATE2", "LDEST", "LPHASE", "NOTEO", "RDECAY", "FDEC", "SRR", "SLOT",
-                                      "LSLOT"};
-    _Static_assert(sizeof FMT / sizeof FMT[0] == F_LSLOT + 1, "every F_ named");
+                                      "LSLOT", "EQHP", "EQLP", "EQDB", "MFRQ", "MTHR", "MRAT", "MATK", "MREL", "MDB",
+                                      "MDRV"};
+    _Static_assert(sizeof FMT / sizeof FMT[0] == F_LAST + 1, "every F_ named");
     PNAME(MODEL); PNAME(E0); PNAME(E1); PNAME(E2); PNAME(E3); PNAME(E4); PNAME(E5); PNAME(E6); PNAME(E7);
     PNAME(LEVEL); PNAME(PAN); PNAME(MUTE); PNAME(CHOKE); PNAME(NOTE); PNAME(DIST); PNAME(CHOR); PNAME(DLY); PNAME(REV);
     PNAME(SLCR); PNAME(SLPAT); PNAME(SLRATE); PNAME(SLDEPTH); PNAME(SLEN); PNAME(SDIV); PNAME(SSWING);
@@ -75,6 +76,7 @@ int main(void)
     PNAME(LS3SRC); PNAME(LS3DEST); PNAME(LS3DEPTH); PNAME(LS4SRC); PNAME(LS4DEST); PNAME(LS4DEPTH);
     PNAME(RKEY); PNAME(SRR); PNAME(ITYPE); PNAME(IA); PNAME(IB); PNAME(IC); PNAME(IMIX);
     PNAME(SATK); PNAME(SSUS); PNAME(SREL); PNAME(SLOOP); PNAME(SPLAY); PNAME(SCUT);
+    PNAME(PON); PNAME(PATK); PNAME(PSUS); PNAME(PCOMP); PNAME(PMIX); PNAME(EHPF); PNAME(ELOW); PNAME(EHIGH); PNAME(ELPF);
     for (k = 0; k < 2u; k++)
         for (i = 0; i < LF_N; i++) {
             snprintf(lfo[k][i], sizeof lfo[k][i], "LFO%u_%s", (unsigned)k + 1u, LFN[i]);
@@ -85,7 +87,8 @@ int main(void)
     GNAME(NAME); GNAME(LOAD); GNAME(SAVE); GNAME(CLRSEQ); GNAME(INITSND); GNAME(DRCH); GNAME(GMODE); GNAME(GX);
     GNAME(GY); GNAME(GCHAOS); GNAME(GFILL1); GNAME(GFILL2); GNAME(GFILL3); GNAME(GLEN1); GNAME(GLEN2); GNAME(GLEN3);
     GNAME(CSRC); GNAME(CTHR); GNAME(CRAT); GNAME(CREL); GNAME(CATK); GNAME(CKNEE); GNAME(CMKUP); GNAME(CGHOST);
-    GNAME(RTYPE); GNAME(DMODE);
+    GNAME(RTYPE); GNAME(DMODE); GNAME(MLOW); GNAME(MMID); GNAME(MFRQ); GNAME(MHIGH); GNAME(BTHR); GNAME(BRAT);
+    GNAME(BATK); GNAME(BREL); GNAME(BMKUP); GNAME(BDRV); GNAME(BCLIP);
     for (i = 0; i < P_COUNT; i++)
         if (!PN[i])
             return fprintf(stderr, "editor_ids: P id %u has no name\n", (unsigned)i), 1;
@@ -112,7 +115,7 @@ int main(void)
     printf("],\n");
     printf("\"nameSet\": "), str(NAME_SET), printf(",\n");
     printf("\"fmt\": [");
-    for (i = 0; i <= F_LSLOT; i++)
+    for (i = 0; i <= F_LAST; i++)
         printf(i ? ", " : ""), str(FMT[i]);
     printf("],\n\"P\": [");
     for (i = 0; i < P_COUNT; i++)
@@ -209,11 +212,12 @@ int main(void)
 #define OFF(t, f) (unsigned)offsetof(t, f)
     printf(" \"project\": {\"size\": %u, \"magic\": %u, \"sizeField\": %u, \"g\": %u, \"sel\": %u, \"rsv\": %u, "
            "\"t\": %u, \"trk\": %u, \"trkP\": %u, \"trkStep\": %u, \"lk_n\": %u, \"lk_link\": %u, \"var_link\": %u, "
-           "\"var_len\": %u, \"xp\": %u, \"xp2\": %u, \"xp3\": %u, \"rsv_mo\": %u, \"song\": %u, \"name\": %u, \"pre\": %u, \"pre_ed\": %u, \"sum\": %u},\n",
+           "\"var_len\": %u, \"xp\": %u, \"xp2\": %u, \"xp3\": %u, \"xp4\": %u, \"xg\": %u, \"rsv_mo\": %u, \"song\": %u, \"name\": %u, "
+           "\"pre\": %u, \"pre_ed\": %u, \"sum\": %u},\n",
            (unsigned)sizeof(project_t), OFF(project_t, magic), OFF(project_t, size), OFF(project_t, g),
            OFF(project_t, sel), OFF(project_t, rsv), OFF(project_t, t), (unsigned)sizeof(proj_trk_t),
            OFF(proj_trk_t, p), OFF(proj_trk_t, step), OFF(project_t, lk_n), OFF(project_t, lk_link),
-           OFF(project_t, var_link), OFF(project_t, var_len), OFF(project_t, xp), OFF(project_t, xp2), OFF(project_t, xp3), OFF(project_t, rsv_mo), OFF(project_t, song),
+           OFF(project_t, var_link), OFF(project_t, var_len), OFF(project_t, xp), OFF(project_t, xp2), OFF(project_t, xp3), OFF(project_t, xp4), OFF(project_t, xg), OFF(project_t, rsv_mo), OFF(project_t, song),
            OFF(project_t, name), OFF(project_t, pre), OFF(project_t, pre_ed), OFF(project_t, sum));
     printf(" \"locks\": {\"size\": %u, \"magic\": %u, \"slot\": %u, \"on\": %u, \"count\": %u, \"key\": %u, "
            "\"val\": %u, \"lock\": %u},\n",

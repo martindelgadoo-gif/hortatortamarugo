@@ -16,8 +16,10 @@
 enum {
     F_INT, F_PCT, F_BIPCT, F_TIME, F_LFOHZ, F_CUTOFF, F_DB, F_SEMI, F_ENUM, F_BPM, F_NOTE,
     F_ONOFF, F_OCT, F_STEPS, F_CTHR, F_CRAT, F_CATK, F_CREL, F_CMKUP, F_LRATE1, F_LRATE2, F_LDEST, F_LPHASE,
-    F_NOTEO, F_RDECAY, F_FDEC, F_SRR, F_SLOT, F_LSLOT   /* SLOT: the SAMPLE model's (its SET), the LAYER's (LAYER SET) */
+    F_NOTEO, F_RDECAY, F_FDEC, F_SRR, F_SLOT, F_LSLOT,  /* SLOT: the SAMPLE model's (its SET), the LAYER's (LAYER SET) */
+    F_EQHP, F_EQLP, F_EQDB, F_MFRQ, F_MTHR, F_MRAT, F_MATK, F_MREL, F_MDB, F_MDRV   /* the channel strip (strip.c) */
 };
+#define F_LAST F_MDRV
 
 typedef struct {
     const char *label;
@@ -69,6 +71,9 @@ enum {                          /* per-track parameters */
     P_SPLAY,                     /* the SAMPLE model's PLAY (dm_sample.c): 0 KEY (as before), 1 CHOP (a hit's note picks
                                   * the set's sample); SOUND 4/5. project.c xp3 */
     P_SCUT,                      /* .. CUT: 0 OFF (as before: hits overlap), 1 ON (a hit cuts the sounding one); xp3 */
+    P_PON, P_PATK, P_PSUS, P_PCOMP, P_PMIX,   /* PUNCH (strip.c, the sampler fork): ON (6 tracks at most), ATK SUS
+                                               * (the transient shaper), COMP (a light compressor), MIX. project.c xp4 */
+    P_EHPF, P_ELOW, P_EHIGH, P_ELPF,          /* EQ (strip.c): HPF (0 OFF), the LOW and HIGH shelves, LPF (127 OFF); xp4 */
     P_COUNT
 };
 #define P_NSTORED P_RKEY         /* the parameters in a project's block (FDRE: P_MODEL .. P_LS4DEPTH) */
@@ -92,6 +97,10 @@ enum {                          /* global parameters */
     G_DMODE,                                         /* DLY MODE (fx.c): 0 NORMAL, 1 PING-PONG. Past the project's
                                                       * globals (G_NSTORED): stored in its reserved byte rsv[0]
                                                       * (project.c; every earlier firmware wrote 0 there: NORMAL) */
+    G_MLOW, G_MMID, G_MFRQ, G_MHIGH,                 /* the master bus (strip.c, the sampler fork), before the limiter:
+                                                      * its 3-band EQ (LOW MID HIGH, the MID's FREQ), */
+    G_BTHR, G_BRAT, G_BATK, G_BREL, G_BMKUP,         /* .. the glue compressor (RATIO 0 OFF), its makeup, */
+    G_BDRV, G_BCLIP,                                 /* .. the clipper (DRIVE 0 OFF; SOFT / HARD). project.c xg */
     G_COUNT
 };
 #define G_NSTORED G_DMODE        /* the globals in a project's block (FDR7 .. FDRF: G_BPM .. G_RTYPE) */
@@ -178,6 +187,14 @@ typedef struct {                 /* RESON runtime (reson.c): per line (STRNG / P
     int32_t kq;                  /* KEYF: the pitch offset playing, 1/256 semitone (glides to knt x KEYF while it rings) */
 } reson_t;
 
+typedef struct {                 /* the channel strip's runtime (strip.c): PUNCH, EQ */
+    int32_t ef, es;              /* PUNCH: |x|'s fast and slow envelopes */
+    int32_t g;                   /* PUNCH: the gain playing, Q14 */
+    int32_t s[6];                /* EQ: the one-poles' states, 8 bits below the signal (HPF 2, LPF 2, LOW, HIGH) */
+    uint8_t ring;                /* EQ: still ringing after the input stopped (the track keeps mixing: trk_inserts) */
+    uint8_t pon;                 /* PUNCH ran last block (its envelopes hold) */
+} strip_t;
+
 typedef struct track {
     int16_t p[P_COUNT];
     uint8_t model;               /* model the voices were started with (a change cuts them) */
@@ -223,6 +240,7 @@ typedef struct track {
                                   * every block: it carries over consecutive accents, as the 303's) */
     uint16_t pre;                /* presets.c: the preset id the voice was loaded from (PRE_NONE: none; projects: FDRD) */
     uint8_t pre_ed;              /* .. a SOUND knob moved since (preset_touch) */
+    strip_t st;                  /* PUNCH and EQ (strip.c) */
 } track_t;
 
 typedef struct {

@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Sampler fork: 2026 (Tamarugo)
+# Builds the installable package (.fwsc) in the cloud: JieLi's Linux toolchain and the three AC79 SDK files the
+# package uses (BUILDING.md), then DRUM_PACKAGE=1 ./build.sh, then every host test (tests/run_tests.sh, which runs
+# tests/run_drum_tests.sh and the target cost budget), the host CPU cost by callgrind (tools/cost_grind.sh) and the
+# channel strip's WAV renders. Artifacts: the package, the local web installer + editor (build/site), the reports.
+name: build-fwsc
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      JIELI_TOOLCHAIN: /home/runner/.jieli/toolchain
+      AC79_SDK: /home/runner/fw-AC79_AIoT_SDK
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                       # (the version label: the commit; the frozen-code check: the upstream base)
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Host tools (clang as cc, as on the Mac the tests were written on)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang libclang-rt-18-dev valgrind xz-utils python3-pip
+          pip3 install --break-system-packages -q Pillow
+          mkdir -p "$HOME/shim"
+          ln -sf "$(command -v clang)" "$HOME/shim/cc"
+          ln -sf "$(command -v clang++)" "$HOME/shim/c++"
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+
+      - name: Cache the JieLi toolchain
+        id: tc
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.jieli
+          key: jieli-linux-toolchain-1
+
+      - name: JieLi toolchain (pkgman.jieliapp.com)
+        if: steps.tc.outputs.cache-hit != 'true'
+        run: |
+          for i in 1 2 3; do sh tools/get_toolchain.sh && break; echo "retry $i"; sleep 20; done
+          test -x "$JIELI_TOOLCHAIN/pi32v2/bin/clang"
+
+      - name: Cache the AC79 SDK files
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/fw-AC79_AIoT_SDK
+          key: ac79-sdk-v1.2.1-package-files-1
+
+      - name: AC79 SDK files (gitee.com; only cpu/wl82/tools is needed)
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          URL=https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git
+          TAG=AC79NN_SDK_V1.2.1_2023-12-13
+          T=/tmp/ac79
+          ok=0
+          for i in 1 2 3; do
+            rm -rf "$T"
+            if git clone -q --depth 1 --branch "$TAG" --filter=blob:none --sparse "$URL" "$T" &&
+               git -C "$T" sparse-checkout set --no-cone /cpu/wl82/tools/uboot.boot /cpu/wl82/tools/cfg_tool.bin \
+                   /cpu/wl82/tools/cfg/eq_cfg_hw.bin; then ok=1; break; fi
+            echo "sparse clone failed ($i), a plain shallow clone next"
+            rm -rf "$T"
+            if git clone -q --depth 1 --branch "$TAG" "$URL" "$T"; then ok=1; break; fi
+            sleep 30
+          done
+          [ $ok = 1 ]
+          mkdir -p "$AC79_SDK/cpu/wl82/tools/cfg"
+          cp "$T/cpu/wl82/tools/uboot.boot" "$T/cpu/wl82/tools/cfg_tool.bin" "$AC79_SDK/cpu/wl82/tools/"
+          cp "$T/cpu/wl82/tools/cfg/eq_cfg_hw.bin" "$AC79_SDK/cpu/wl82/tools/cfg/"
+          sha256sum "$AC79_SDK/cpu/wl82/tools/uboot.boot" "$AC79_SDK/cpu/wl82/tools/cfg_tool.bin" \
+              "$AC79_SDK/cpu/wl82/tools/cfg/eq_cfg_hw.bin"
+
+      - name: Build the package (DRUM_PACKAGE=1 ./build.sh)
+        run: |
+          set -o pipefail
+          mkdir -p build/reports
+          DRUM_PACKAGE=1 ./build.sh 2>&1 | tee build/reports/build.txt
+
+      - name: The package as an artifact
+        run: |
+          V=$(cat VERSION.txt)
+          S=$(git rev-parse --short HEAD)
+          mkdir -p dist
+          cp build/felucca-UNTESTED.fwsc "dist/hortator-sampler-$V-$S.fwsc"
+          cp LICENSE LICENSING.md dist/
+          sha256sum dist/*.fwsc | tee dist/SHA256SUMS.txt
+          echo "PKG=hortator-sampler-$V-$S" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG }}-fwsc
+          path: dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG }}-web-installer
+          path: build/site/
+
+      - name: Target cost of the render loops (tests/target_budget.txt; the strip's functions are new)
+        run: |
+          set -o pipefail
+          python3 tests/target_budget.py build/felucca.dis tests/target_budget.txt | tee build/reports/target_budget.txt
+
+      - name: Every host test (tests/run_tests.sh)
+        run: |
+          set -o pipefail
+          # the frozen-code baseline: the public repository has no frozen-base-11 tag, so the check compares the frozen
+          # files with the upstream commit this fork started from (the same files: upstream passes against that tag)
+          git tag -f ht-upstream-base 44c9ad4aa57bebf63f412bd552e57143c30b4065   # (DeadActive/hortator main, 2026-11-27)
+          printf 'FROZEN_BASE ht-upstream-base %s\n' "$(git rev-parse ht-upstream-base)" > /tmp/frozen_base.txt
+          grep '^LOADER_SHA256' tools/frozen_base.txt >> /tmp/frozen_base.txt
+          export FROZEN_BASE_FILE=/tmp/frozen_base.txt
+          sh tests/run_tests.sh 2>&1 | tee build/reports/run_tests.txt
+
+      - name: Host CPU cost by scenario (callgrind, x86-64 host instructions a sample)
+        if: always()
+        run: |
+          COST_EXTRA=cost_sampler.h sh tools/cost_grind.sh idle heavy heavy_smpl beat beat_p2 beat_p8 beat_eq beat_mb \
+              beat_p2_eq_mb heavy_smpl_p2_eq_mb x_SAMPL x_SAMPL_p2_eq_mb 2>/dev/null | tee build/reports/cost_grind.txt
+
+      - name: The strip's WAV renders
+        if: always()
+        run: |
+          cc -O2 -w -Ibuild/gen -Ifirmware/src -Itests -o build/host/strip_render tests/strip_render.c -lm
+          build/host/strip_render build/strip_renders | tee build/reports/strip_renders.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.PKG }}-reports
+          path: |
+            build/reports/
+            build/strip_renders/
+            build/ui_shots/strip/

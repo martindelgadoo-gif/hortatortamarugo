@@ -250,6 +250,7 @@ static uint32_t div_samples(uint32_t div)
 
 #include "perform.c"                                 /* the FX hold layer's effects (the master) */
 #include "insert.c"                                  /* SRR and the INSERT, per track (mix_part, trk_inserts) */
+#include "strip.c"                                   /* PUNCH and EQ per track, the master bus (sampler fork) */
 
 static uint32_t delay_samples(void)
 {
@@ -816,8 +817,10 @@ static void mix_part(track_t *t, uint32_t n, uint32_t src)
         int32_t c = t->p[P_CHOR] * 258, d = t->p[P_DLY] * 258, r = t->p[P_REV] * 258, pk = t->peak;
         int32_t xmax = c > d ? c : d;
         xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);   /* sends: loud chords at a high LEVEL */
+        track_punch(t, b, n);                           /* strip.c: PUNCH before DIST (OFF: nothing) */
         track_dist(t, b, n);
         track_insert(t, b, n);                          /* insert.c: after DIST, before the SLICER (OFF: nothing) */
+        track_eq(t, b, n);                              /* strip.c: EQ after the INSERT (OFF: nothing) */
         slicer_track(t, b, n);                          /* slicer.c: before the level, pan and sends */
         if (is_src) {
             int sil = trk_silent(t), hide = sil || song.g[G_CGHOST] == CG_HIDE;
@@ -952,9 +955,14 @@ static void mix_block(int32_t *out, uint32_t n)
 #endif
     if (dpp.side)
         dly_side_add(mix_l, n);                         /* the delay's PING-PONG: its left */
-    for (i = 0; i < n; i++) {                           /* the master level */
-        mix_l[i] = (clamp((mix_l[i] + wet[i]) >> 2, -524287, 524287) * mg) >> 10;
-        mix_r[i] = (clamp((mix_r[i] + wet[i]) >> 2, -524287, 524287) * mg) >> 10;   /* fits Q12 */
+    if (mbus_on()) {
+        mbus_block(mix_l, mix_r, wet, n, mg);           /* strip.c: the master bus, then the master level */
+    } else {
+        mb.live = 0;
+        for (i = 0; i < n; i++) {                       /* the master level */
+            mix_l[i] = (clamp((mix_l[i] + wet[i]) >> 2, -524287, 524287) * mg) >> 10;
+            mix_r[i] = (clamp((mix_r[i] + wet[i]) >> 2, -524287, 524287) * mg) >> 10;   /* fits Q12 */
+        }
     }
     if (perf)
         perf_block(mix_l, mix_r, n);                    /* the FX layer's effects (perform.c) */

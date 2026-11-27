@@ -51,6 +51,7 @@ static const char *const N_SLOOP[] = {"OFF", "FWD", "PING", "LOOPI", "ONE"};   /
                                                                      * (dm_sample.c; stored: append only) */
 static const char *const N_SPLAY[] = {"KEY", "CHOP"};                /* P_SPLAY: the SAMPLE model's PLAY (dm_sample.c) */
 static const char *const N_LSRC[] = {"LFO1", "LFO2"};                /* an LFO DEST slot's SRC */
+static const char *const N_CLIP[] = {"SOFT", "HARD"};                /* G_BCLIP: the master clipper (strip.c) */
 static const char *const N_ITYPE[] = {"OFF", "SOFT", "HARD", "FOLD", "FUZZ", "CRUSH", "PHASR", "FLANG", "CHOR"};   /* INSERT
                                                                      * TYPE (IT_; insert.c) */
 static const char *const N_IBITS[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
@@ -122,6 +123,15 @@ static const param_desc_t TP[P_COUNT] = {
                                                     * never released); ONE (to END whatever the gate) */
     [P_SPLAY] = PE("PLAY", N_SPLAY, 0),            /* KEY as before; CHOP: a hit's note picks the sample (chop) */
     [P_SCUT] = PE("CUT", N_ONOFF, 0),              /* OFF as before (hits overlap); ON: a hit cuts the one sounding */
+    [P_PON] = PE("PUNCH", N_ONOFF, 0),             /* PUNCH (strip.c): OFF as before; ON on 6 tracks at most */
+    [P_PATK] = PD("ATK", F_BIPCT, -64, 63, 0),     /* the hit: + louder, - softer */
+    [P_PSUS] = PD("SUS", F_BIPCT, -64, 63, 0),     /* the tail: + longer, - tighter */
+    [P_PCOMP] = PD("COMP", F_PCT, 0, 127, 0),      /* the light compressor's amount (threshold, half makeup) */
+    [P_PMIX] = PD("MIX", F_PCT, 0, 127, 127),
+    [P_EHPF] = PD("HPF", F_EQHP, 0, 127, 0),       /* EQ (strip.c): 0 OFF, 20 Hz .. 2 kHz */
+    [P_ELOW] = PD("LOW", F_EQDB, -64, 63, 0),      /* the shelves: -12 .. +12 dB */
+    [P_EHIGH] = PD("HIGH", F_EQDB, -64, 63, 0),
+    [P_ELPF] = PD("LPF", F_EQLP, 0, 127, 127),     /* 200 Hz .. 20 kHz, 127 OFF */
 };
 
 static const param_desc_t GP[G_COUNT] = {
@@ -167,6 +177,17 @@ static const param_desc_t GP[G_COUNT] = {
     [G_CGHOST] = PE("GHOST", N_GHOST, CG_KEEP),
     [G_RTYPE] = PE("TYPE", N_RTYPE, 0),
     [G_DMODE] = PE("MODE", N_DMODE, 0),
+    [G_MLOW] = PD("LOW", F_EQDB, -64, 63, 0),      /* the master bus (strip.c): its EQ, -12 .. +12 dB */
+    [G_MMID] = PD("MID", F_EQDB, -64, 63, 0),
+    [G_MFRQ] = PD("FREQ", F_MFRQ, 0, 127, 64),     /* the MID's centre, 200 Hz .. 5 kHz */
+    [G_MHIGH] = PD("HIGH", F_EQDB, -64, 63, 0),
+    [G_BTHR] = PD("THRSH", F_MTHR, 0, 127, 95),    /* the glue compressor: -36 .. 0 dBFS */
+    [G_BRAT] = PD("RATIO", F_MRAT, 0, 127, 0),     /* 0 OFF (as before), 1.02 .. 20 : 1 */
+    [G_BATK] = PD("ATK", F_MATK, 0, 127, 85),      /* 0.1 .. 100 ms (85: 10 ms) */
+    [G_BREL] = PD("REL", F_MREL, 0, 127, 64),      /* 30 ms .. 2 s (64: 250 ms) */
+    [G_BMKUP] = PD("MKUP", F_MDB, 0, 127, 0),      /* 0 .. +18 dB */
+    [G_BDRV] = PD("DRIVE", F_MDRV, 0, 127, 0),     /* the clipper: 0 OFF, 0 .. +18 dB into it */
+    [G_BCLIP] = PE("CLIP", N_CLIP, 0),             /* SOFT (tanh) / HARD */
 };
 
 /* after G_COUNT: the TOOLS actions (G_CLRALL, G_INITALL) and GLOBAL 3/7's MUTE, METRO, THRU and QUANT (G_MUTEBAR,
@@ -255,6 +276,7 @@ static void fmt_ms10(char *val, const char **unit, uint32_t ms10)   /* a time in
 
 #include "lfo_tables.h"
 #include "reson_tables.h"
+#include "strip_tables.h"                         /* the channel strip's (strip.c): its knobs' text */
 static uint32_t lfo_dest_param(uint32_t dest);    /* lfo.c */
 static uint32_t flt_dec_idx(int32_t v);           /* filter.c */
 /* an LFO DEST by name: OFF, the track's knob by its label ("--" where its engine has none), R.TUN .. F.RES (11..18),
@@ -268,6 +290,17 @@ static const char *lfo_dest_label(const track_t *t, int32_t dest)
         return N_RDEST[dest - 11];
     d = track_desc(t, lfo_dest_param((uint32_t)clamp(dest, 1, 27)));
     return d->label && d->label[0] != '-' ? d->label : "--";
+}
+
+/* a gain in 0.1 dB as text: "+3.0", "0.0", "-10.3" (<= 5 chars: +-99.9) */
+static void strip_fmt_db10(char *val, int32_t d)
+{
+    if (d > 0) {
+        val[0] = '+';
+        comp_fmt_db10(val + 1, d);
+    } else {
+        comp_fmt_db10(val, d);
+    }
 }
 
 /* value string (<= 5 chars) and unit for a parameter value */
@@ -426,6 +459,62 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
     case F_STEPS:
         fmt_int(val, v);
         *unit = "STEP";
+        break;
+    case F_EQHP:                                      /* the channel strip (strip.c) */
+    case F_EQLP:
+    case F_MFRQ: {
+        uint32_t k = (uint32_t)clamp(v, 0, 127), h = d->fmt == F_EQHP ? EQ_HP_HZ[k] : d->fmt == F_EQLP ? EQ_LP_HZ[k] : MB_FRQ_HZ[k];
+        if (!h) {
+            str_cpy(val, "OFF", 6);
+        } else if (h < 1000u) {
+            fmt_int(val, (int32_t)h);
+            *unit = "Hz";
+        } else {
+            fmt_fix(val, (int32_t)(h / 100u), 1);
+            *unit = "kHz";
+        }
+        break;
+    }
+    case F_EQDB:                                      /* +-12 dB, 0.1 dB */
+        strip_fmt_db10(val, clamp(v, -64, 63) * 120 / 64);
+        *unit = "dB";
+        break;
+    case F_MTHR: {                                    /* -36 .. 0 dBFS: whole dB from -10 down (as COMP's THRSH) */
+        int32_t t = -(127 - clamp(v, 0, 127)) * 360 / 127;
+        if (t <= -100)
+            fmt_int(val, (t - 5) / 10);
+        else
+            strip_fmt_db10(val, t);
+        *unit = "dB";
+        break;
+    }
+    case F_MRAT:
+        if (v <= 0) {
+            str_cpy(val, "OFF", 6);
+        } else {
+            uint32_t r = MB_RAT_X10[clamp(v, 1, 127)];
+            if (r < 100u)
+                fmt_fix(val, (int32_t)r, 1);
+            else
+                fmt_int(val, (int32_t)((r + 5u) / 10u));
+            *unit = ":1";
+        }
+        break;
+    case F_MATK:
+        fmt_ms10(val, unit, MB_ATK_MS10[clamp(v, 0, 127)]);
+        break;
+    case F_MREL:
+        fmt_ms10(val, unit, (uint32_t)MB_REL_MS[clamp(v, 0, 127)] * 10u);
+        break;
+    case F_MDRV:
+        if (v <= 0) {
+            str_cpy(val, "OFF", 6);
+            break;
+        }
+        /* fall through: + its dB */
+    case F_MDB:                                       /* 0 .. +18 dB */
+        strip_fmt_db10(val, clamp(v, 0, 127) * 180 / 127);
+        *unit = "dB";
         break;
     default:
         if (d->names) {                               /* F_INT with a 0-terminated name list: the range */

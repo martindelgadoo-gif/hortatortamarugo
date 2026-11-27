@@ -613,6 +613,13 @@ static void edit_param(uint32_t slot, int32_t steps)
             return;
         }
     }
+    if (pg->scope == SC_TRACK && id == P_PON && v != *vp) {   /* PUNCH on PUNCH_MAXTRK tracks at most (strip.c) */
+        const char *why = punch_refused(TSEL, *vp, v);
+        if (why) {
+            ui_message(why);
+            return;
+        }
+    }
 
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT && preset_marks(TSEL, (uint32_t)(vp - TSEL->p)) &&
         v != *vp)

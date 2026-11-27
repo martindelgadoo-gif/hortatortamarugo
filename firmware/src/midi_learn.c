@@ -41,10 +41,10 @@ static volatile uint8_t ml_q[ML_QN], ml_qw, ml_qr; /* ISR -> UI: presses of PLAY
 
 static int ml_free_cc(uint32_t cc) { return cc && cc != 32u && cc < 120u; }
 /* a parameter a CC may set: not MODEL (a model comes with its sound: model_step), not RESON's MODEL (a capped model is
- * refused: reson_refused), not MUTE / DUCK (keys, not knobs) */
+ * refused: reson_refused), not PUNCH's ON (capped: punch_refused), not MUTE / DUCK (keys, not knobs) */
 static int ml_param_ok(uint32_t id)
 {
-    return id < P_COUNT && id != P_MODEL && id != P_RMODEL && id != P_MUTE && id != P_DUCK;
+    return id < P_COUNT && id != P_MODEL && id != P_RMODEL && id != P_PON && id != P_MUTE && id != P_DUCK;
 }
 static int ml_fx(uint32_t code) { return code >= ML_A_FX && code < ML_A_FX + PF_N; }
 /* a button action (pressed and let go: a CC or a note); a macro takes a CC's value */

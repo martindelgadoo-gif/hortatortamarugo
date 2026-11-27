@@ -83,10 +83,14 @@ export const OLD_PROJECTS = new Map([[0x31524446, 1564], [0x32524446, 2624], [0x
   [0x41524446, 3672], [0x42524446, 3672], [0x43524446, 3688], [0x44524446, 3712], [0x45524446, 3840], [0x46524446, 3840]]);
 /** byte layouts (little endian) of the objects as flash stores them; checked against the firmware by the tests */
 export const LAYOUT = {
-  ntrk: 8, nstep: 64, pcount: 82, gcount: 42, pStored: 69, gStored: 41, nuser: 96, nuserOld: 128, nvar: 8, lkMax: 1024, nameLen: 12,
+  ntrk: 8, nstep: 64, pcount: 91, gcount: 53, pStored: 69, gStored: 41, nuser: 96, nuserOld: 128, nvar: 8, lkMax: 1024, nameLen: 12,
   xpDef: [0, 0, 0, 64, 96, 96, 127], // P_RKEY P_SRR P_ITYPE P_IA P_IB P_IC P_IMIX: their power-on values (xp; FDRF: step rsv)
   xp2Def: [0, 0, 40, 0], // P_SATK P_SSUS P_SREL P_SLOOP (the SAMPLE model's ATK SUS REL LOOP): xp2; 0 in every record before them
   xp3Def: [0, 0], // P_SPLAY P_SCUT (the SAMPLE model's PLAY: KEY 0, CHOP 1; CUT OFF 0, ON 1): xp3; 0 before them
+  // the sampler fork's strip (strip.c): P_PON P_PATK P_PSUS P_PCOMP P_PMIX P_EHPF P_ELOW P_EHIGH P_ELPF: xp4; 0 before them
+  xp4Def: [0, 0, 0, 0, 127, 0, 0, 0, 127],
+  // .. its master bus: G_MLOW G_MMID G_MFRQ G_MHIGH G_BTHR G_BRAT G_BATK G_BREL G_BMKUP G_BDRV G_BCLIP: xg; 0 before them
+  xgDef: [0, 0, 64, 0, 95, 0, 85, 64, 0, 0, 0],
   envDef: [0, 0, 40, 0, 0, 0], // a SAMPLE user preset's ATK SUS REL LOOP PLAY CUT: their power-on values
   envMax: [127, 127, 127, 4, 1, 1], // .. their ranges (from 0; LOOP OFF FWD PING LOOPI ONE)
   uprKbit: [3, 1, 2], // the SOUND knobs (DRIVE DECAY TONE) whose bytes' top bits are a SAMPLE preset's bits 23..25
@@ -94,7 +98,7 @@ export const LAYOUT = {
   uprFenv: 15, // FILTER ENV's place in a user preset's FX (-64..63; the others 0..127)
   timing: [22, 23, 24, 30], // P_SLEN P_SDIV P_SSWING P_SRC: a variation's own timing
   project: { size: 3840, g: 8, sel: 90, rsv: 91, t: 94, trk: 394, trkStep: 138, lk_n: 3246, lk_link: 3248, var_link: 3252,
-    var_len: 3256, xp: 3258, xp2: 3314, xp3: 3346, song: 3762, name: 3798, pre: 3810, pre_ed: 3826, sum: 3836 },
+    var_len: 3256, xp: 3258, xp2: 3314, xp3: 3346, xp4: 3362, xg: 3434, song: 3762, name: 3798, pre: 3810, pre_ed: 3826, sum: 3836 },
   locks: { size: 3208, slot: 4, on: 5, count: 6, key: 8, val: 2056, lock: 3080 },
   vars: { slot: 4, used: 6, d: 8 },
   presets: { size: 3204, slot: 33, fx: 10, mv: 3172, sizeV1: 1284 },
@@ -576,6 +580,7 @@ export function decodeProject(b) {
   const g = [];
   for (let i = 0; i < LAYOUT.gStored; i++) g.push(v.getInt16(L.g + 2 * i, true));
   g.push(b[L.rsv]); // G_DMODE rides in rsv[0]
+  LAYOUT.xgDef.forEach((d, j) => g.push(d + v.getInt8(L.xg + j))); // the master bus (xg; 0 before it)
   const tracks = [];
   for (let k = 0; k < LAYOUT.ntrk; k++) {
     const o = L.t + k * L.trk, p = [], steps = [];
@@ -585,6 +590,7 @@ export function decodeProject(b) {
       p.push(LAYOUT.xpDef[j] + v.getInt8(f ? o + L.trkStep + 4 * j + 3 : L.xp + nx * k + j));
     for (let j = 0; j < n2; j++) p.push(LAYOUT.xp2Def[j] + v.getInt8(L.xp2 + n2 * k + j)); // .. xp2 (FDRF: 0)
     LAYOUT.xp3Def.forEach((d, j) => p.push(d + v.getInt8(L.xp3 + LAYOUT.xp3Def.length * k + j))); // .. xp3
+    LAYOUT.xp4Def.forEach((d, j) => p.push(d + v.getInt8(L.xp4 + LAYOUT.xp4Def.length * k + j))); // .. xp4 (PUNCH, EQ)
     for (let i = 0; i < LAYOUT.nstep; i++) {
       const s = o + L.trkStep + 4 * i;
       steps.push({ flags: b[s] & 0x3f, cond: b[s + 1], note: v.getInt8(s + 2) + STEP.NT_OFFSET,
@@ -599,7 +605,7 @@ export function decodeProject(b) {
     lk_n: v.getUint16(L.lk_n, true), lk_link: v.getUint32(L.lk_link, true), var_link: v.getUint32(L.var_link, true),
     var_len: v.getUint16(L.var_len, true), sum: v.getUint32(L.sum, true) };
 }
-/** p: { g[42], sel, tracks[8] { p[80], steps[64] (micro: NUDGE), pre (stored reference), preEd }, name, song?, lk_n,
+/** p: { g[53], sel, tracks[8] { p[91], steps[64] (micro: NUDGE), pre (stored reference), preEd }, name, song?, lk_n,
  * lk_link, var_link, var_len } -> 3840 B with its sum; format "FDRF": the record an editor before NUDGE wrote (tests) */
 export function encodeProject(p, format = "FDRG") {
   const b = new Uint8Array(SZ.PROJECT), v = dv(b), L = LAYOUT.project, f = format === "FDRF", nx = LAYOUT.xpDef.length;
@@ -608,6 +614,7 @@ export function encodeProject(p, format = "FDRG") {
   v.setUint32(4, SZ.PROJECT, true);
   for (let i = 0; i < LAYOUT.gStored; i++) v.setInt16(L.g + 2 * i, p.g[i], true);
   b[L.rsv] = p.g[LAYOUT.gStored] & 255;
+  LAYOUT.xgDef.forEach((d, j) => { if (!f) b[L.xg + j] = (Math.max(-128, Math.min(255, p.g[LAYOUT.gStored + 1 + j] ?? d)) - d) & 255; });
   b[L.sel] = p.sel;
   p.tracks.forEach((t, k) => {
     const o = L.t + k * L.trk;
@@ -624,6 +631,8 @@ export function encodeProject(p, format = "FDRG") {
     for (let j = 0; j < n2 && !f; j++) // .. xp2 (an FDRF record: 0 there)
       b[L.xp2 + n2 * k + j] = (Math.max(-128, Math.min(255, t.p[LAYOUT.pStored + nx + j] ?? LAYOUT.xp2Def[j])) - LAYOUT.xp2Def[j]) & 255;
     LAYOUT.xp3Def.forEach((d, j) => { if (!f) b[L.xp3 + LAYOUT.xp3Def.length * k + j] = (Math.max(-128, Math.min(255, t.p[LAYOUT.pStored + nx + n2 + j] ?? d)) - d) & 255; });
+    const n3 = LAYOUT.xp3Def.length;
+    LAYOUT.xp4Def.forEach((d, j) => { if (!f) b[L.xp4 + LAYOUT.xp4Def.length * k + j] = (Math.max(-128, Math.min(255, t.p[LAYOUT.pStored + nx + n2 + n3 + j] ?? d)) - d) & 255; });
     v.setUint16(L.pre + 2 * k, t.pre, true);
     b[L.pre_ed + k] = t.preEd ? 1 : 0;
   });

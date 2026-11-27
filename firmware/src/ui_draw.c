@@ -1685,6 +1685,170 @@ static void graph_filter(uint16_t c)
             cv_rect(100 + ex, x, 1, 2, C_INK);
 }
 
+/* ---- the channel strip (strip.c): PUNCH, EQ and the master bus. The curves as the FILTER's: piecewise straight in
+ * dB over 30 Hz .. 16 kHz across x 100..235 (15 px an octave) */
+static int32_t strip_px(uint32_t hz)                  /* a frequency's x from 100 (30 Hz) */
+{
+    int32_t x = 0;
+    if (hz < 30u)
+        return 0;
+    while (hz >= 60u) {
+        hz >>= 1;
+        x += 15;
+    }
+    return x + (int32_t)(hz - 30u) * 15 / 30;
+}
+static int32_t strip_hp_db(int32_t dx)               /* a 2-pole high-pass, dx px above its corner: dB */
+{
+    return dx >= 15 ? 0 : dx >= 0 ? -6 * (15 - dx) / 15 : -6 + dx * 12 / 15;
+}
+static int32_t strip_shelf_db(int32_t dx, int32_t g10)   /* a shelf of g10 (0.1 dB) below its centre: 0.1 dB */
+{
+    return dx <= -15 ? g10 : dx >= 15 ? 0 : g10 * (15 - dx) / 30;
+}
+/* the curve of db10(x) (0.1 dB at x 0..135): +-12 dB over y 10..82, 0 dB dotted (no array: the UI's stack) */
+static void strip_curve(int32_t (*db10)(int32_t))
+{
+    int32_t x, py = 0;
+    cv_hdot(100, 235, 46, C_INK);
+    md_text(226, 4, &MD_F3, 2, "+", C_INK);
+    md_text(226, 78, &MD_F3, 2, "-", C_INK);
+    for (x = 0; x < 136; x++) {
+        int32_t y = clamp(46 - db10(x) * 3 / 10, 6, 88);
+        if (x)
+            cv_line(99 + x, py, 100 + x, y, C_INK);
+        py = y;
+    }
+}
+static void strip_value(int32_t x, int32_t y, const param_desc_t *d, int32_t v, const char *lab)   /* "HPF 120Hz" */
+{
+    char b[20];
+    const char *u;
+    str_cpy(b, lab, sizeof b);
+    str_cpy(b + str_len(b), " ", sizeof b - str_len(b));
+    param_format(d, v, b + str_len(b), &u);
+    str_cpy(b + str_len(b), u, sizeof b - str_len(b));
+    md_text(x, y, &MD_F3, 2, b, C_INK);
+}
+
+/* FX > EQ: "EQ" large, the HPF and LPF corners under it; at the right the response (HPF, LOW, HIGH, LPF) */
+static int32_t eq_db10(int32_t x)                    /* the selected track's EQ at x */
+{
+    const track_t *t = TSEL;
+    int32_t hp = t->p[P_EHPF], lp = t->p[P_ELPF], d;
+    d = strip_shelf_db(x - strip_px(150u), t->p[P_ELOW] * 120 / 64) + strip_shelf_db(strip_px(4000u) - x, t->p[P_EHIGH] * 120 / 64);
+    if (hp > 0)                                       /* (2 poles: the asymptote 12 dB an octave; x 20: 0.1 dB, drawn twice
+                                                       * as steep to read at this scale) */
+        d += strip_hp_db(x - strip_px(EQ_HP_HZ[clamp(hp, 1, 127)])) * 20;
+    if (lp < 127)
+        d += strip_hp_db(strip_px(EQ_LP_HZ[clamp(lp, 0, 126)]) - x) * 20;
+    return d;
+}
+static void graph_eq(void)
+{
+    const track_t *t = TSEL;
+    if (!eq_on(t)) {
+        off_word();
+        return;
+    }
+    md_text(4, 4, &MD_F3, 4, "EQ", C_INK);
+    strip_value(4, 44, &TP[P_EHPF], t->p[P_EHPF], "HP");
+    strip_value(4, 60, &TP[P_ELPF], t->p[P_ELPF], "LP");
+    strip_curve(eq_db10);
+}
+
+/* FX > PUNCH (both pages): ON / OFF large and the track's PUNCH gain now (a meter, -12 .. +12 dB); at the right a hit
+ * before (dotted) and after: its envelope over ~0.5 s in dB, the attack and the tail as ATK SUS COMP MIX shape them */
+static void graph_punch(void)
+{
+    const track_t *t = TSEL;
+    int32_t x, py = 0, atk = t->p[P_PATK], sus = t->p[P_PSUS], cmp = t->p[P_PCOMP], mix = t->p[P_PMIX], g10;
+    char v[12];
+    if (!t->p[P_PON]) {
+        off_word();
+        return;
+    }
+    md_text(4, 4, &MD_F3, 4, punch_on(t) ? "ON" : "--", C_INK);
+    g10 = t->st.pon ? strip_db10(comp_log2(t->st.g) - 14 * 65536) : 0;   /* the gain now, 0.1 dB */
+    md_text(4, 44, &MD_F3, 2, "GAIN", C_INK);
+    hmeter(4, 60, 90, (clamp(g10, -120, 120) + 120) * 1000 / 240, 0);
+    cv_rect(49, 56, 1, 17, C_INK);                     /* (0 dB) */
+    strip_fmt_db10(v, clamp(g10, -240, 120));
+    str_cpy(v + str_len(v), "DB", sizeof v - str_len(v));
+    md_text(4, 76, &MD_F3, 2, v, C_INK);
+    cv_frame(118, 6, 119, 86, C_INK);
+    for (x = 0; x < 116; x++) {
+        int32_t d = -x * 4, a = x < 4 ? 64 : x < 16 ? 64 * (16 - x) / 12 : 0, w = clamp((x - 8) * 2, 0, 64), s;
+        int32_t y0 = clamp(28 - d * 60 / 480, 8, 90), y;   /* (0 dB at y 28: room for +12 dB above it) */
+        s = d + (atk * 120 / 64) * a / 64 + (sus * 100 / 64) * w / 64;   /* ATK: +-12 dB on the hit; SUS: +-10 dB on
+                                                                          * the tail; COMP: 3:1 above its threshold */
+        if (cmp) {                                     /* (on the body's level, as strip.c's slow envelope: the hit
+                                                        * passes) */
+            int32_t thr = -cmp * 180 / 127;
+            if (d > thr)
+                s -= (d - thr) * 2 / 3;
+            s += cmp * 90 / 127;
+        }
+        s = d + (s - d) * mix / 127;
+        y = clamp(28 - s * 60 / 480, 8, 90);
+        if (!(x & 1))
+            cv_rect(120 + x, y0, 1, 1, C_INK);
+        if (x)
+            cv_line(119 + x, py, 120 + x, y, C_INK);
+        py = y;
+    }
+}
+
+static int32_t meq_db10(int32_t x)                   /* the master EQ at x */
+{
+    int32_t f = clamp(song.g[G_MFRQ], 0, 127), gm = song.g[G_MMID] * 120 / 64;
+    return gm + strip_shelf_db(x - strip_px(MB_FRQ_HZ[f] / 3u), song.g[G_MLOW] * 120 / 64 - gm) +
+           strip_shelf_db(strip_px(MB_FRQ_HZ[f] * 3u) - x, song.g[G_MHIGH] * 120 / 64 - gm);
+}
+
+/* HOME > M.EQ: the bands' curve (low below FREQ / 3, high above FREQ x 3); GLUE and M.OUT: the compressor's
+ * reduction now (a meter, 0 .. 24 dB) and the knobs' text; on GLUE its curve in a box, on M.OUT the clipper */
+static void graph_mbus(const page_t *pg)
+{
+    char v[24];
+    int32_t gr = mbus_on() ? mbus_gr_db10() : 0;
+    if (pg->id[0] == G_MLOW) {
+        md_text(4, 4, &MD_F3, 4, "EQ", C_INK);
+        strip_value(4, 44, &GP[G_MFRQ], song.g[G_MFRQ], "MID");
+        strip_curve(meq_db10);
+        return;
+    }
+    md_text(4, 4, &MD_F3, 2, song.g[G_BRAT] ? "GLUE" : "GLUE OFF", C_INK);
+    md_text(4, 27, &MD_F3, 2, "GR", C_INK);
+    hmeter(36, 27, 70, clamp(gr, 0, 240) * 1000 / 240, 0);
+    comp_fmt_db10(v, -gr);
+    str_cpy(v + str_len(v), "DB", sizeof v - str_len(v));
+    md_text(36, 42, &MD_F3, 2, v, C_INK);
+    if (pg->id[0] == G_BTHR) {                         /* the curve, as COMP's: -48 .. +12 dB in, out */
+        int32_t k, thr = -(127 - clamp(song.g[G_BTHR], 0, 127)) * 360 / 127, sl = MB_SLOPE[clamp(song.g[G_BRAT], 0, 127)];
+        cv_frame(118, 22, 119, 77, C_INK);
+        for (k = 1; k < 4; k++) {
+            cv_vdot(118 + k * 119 / 4, 24, 96, C_INK);
+            cv_hdot(120, 235, 22 + k * 77 / 4, C_INK);
+        }
+        for (k = 0; k < 116; k++) {
+            int32_t in10 = -480 + k * 600 / 116, out10 = in10 > thr ? in10 - (in10 - thr) * sl / 256 : in10;
+            int32_t y = 98 - (out10 + 480) * 76 / 600;
+            if (y >= 23 && y <= 96)
+                cv_rect(120 + k, y, 1, 2, C_INK);
+        }
+    } else {                                           /* M.OUT: the makeup, the clipper */
+        strip_value(4, 65, &GP[G_BMKUP], song.g[G_BMKUP], "MKUP");
+        if (song.g[G_BDRV]) {
+            strip_value(118, 27, &GP[G_BDRV], song.g[G_BDRV], "DRIVE");
+            md_text(118, 47, &MD_F3, 2, song.g[G_BCLIP] ? "HARD CLIP" : "SOFT CLIP", C_INK);
+        } else {
+            md_text(118, 27, &MD_F3, 2, "CLIP OFF", C_INK);
+        }
+        md_text(118, 65, &MD_F3, 2, "-> LIMITER", C_INK);
+    }
+}
+
 /* GLO > DLY (both pages): the TIME large, its length in ms and the MODE under it; at the right the echo train over
  * 8 delay periods: the hit (dithered), then the echoes, the first at MIX, each next one FDBK times the last (fx.c
  * fx_buses' gains), dithered more the darker COLR leaves them; NORM from the floor, PING above (L) and below (R) the
@@ -1943,6 +2107,13 @@ static uint32_t graph_signature(void)
     }
     if (pg->graph == GR_RESON)
         h ^= ((uint32_t)t->rs.peak >> 9) * 2654435761u + (uint32_t)rs_chord(t) * 7919u;
+    if (pg->graph == GR_PUNCH && t->st.pon)            /* the strip (strip.c): PUNCH's gain now */
+        h ^= ((uint32_t)t->st.g >> 8) * 2654435761u;
+    if (pg->graph == GR_MBUS) {                        /* the master bus' globals, its reduction now */
+        for (i = G_MLOW; i < G_COUNT; i++)
+            h = (h ^ (uint32_t)song.g[i]) * 16777619u;
+        h ^= ui.page * 389u + ((uint32_t)mb.gr >> 12) * 2654435761u;
+    }
     return h;
 }
 
@@ -2319,6 +2490,15 @@ static uint32_t graph_paint(int whole)
     case GR_CHO:
         graph_chorus();
         break;
+    case GR_PUNCH:
+        graph_punch();
+        break;
+    case GR_EQ:
+        graph_eq();
+        break;
+    case GR_MBUS:
+        graph_mbus(pg);
+        break;
     case GR_SLOTS:
         cv_oy = 0;
         top = 1;
@@ -2480,11 +2660,13 @@ static void draw_foot(void)
         str_cpy(b + str_len(b), "PERFORM", sizeof b - str_len(b));
         str_cpy(right, "FX HOLD", sizeof right);
     } else if (ui.home) {
+        uint32_t k;
         str_cpy(b + str_len(b), "SOUND", sizeof b - str_len(b));
-        str_cpy(right, "HOME 1/3", sizeof right);
+        str_cpy(right, "HOME 1/", sizeof right);
+        fmt_int(right + str_len(right), (int32_t)fam_pages(FAM_HOME, &k) + 1);   /* (1/6: COMP 2, the master bus 3) */
     } else {
         uint32_t k, np = fam_pages(pg->fam, &k);
-        if (pg->fam == FAM_HOME)                     /* COMP: HOME 2/3, 3/3 */
+        if (pg->fam == FAM_HOME)                     /* COMP, the master bus: HOME 2/6 .. 6/6 */
             k++, np++;
         str_cpy(b + str_len(b), pg->title, sizeof b - str_len(b));
         if (np > 1) {

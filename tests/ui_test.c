@@ -181,7 +181,7 @@ static void test_model_swap(void)
     check("SELECT elsewhere (FX page) leaves the model alone", (uint32_t)trk[0].p[P_MODEL] == m0);
 }
 
-/* SELECT turns the current section's pages (spec §2), both ways, stopping at the ends (HOME's second mode: HOME 1/3
+/* SELECT turns the current section's pages (spec §2), both ways, stopping at the ends (HOME's second mode: HOME 1/6
  * <-> COMP 2/3 <-> 3/3); on HOME's TRACKS mode it is BPM; PRESETS does nothing; it never changes the engine */
 static void test_select_pages(void)
 {
@@ -191,18 +191,26 @@ static void test_select_pages(void)
     m0 = (uint32_t)TSEL->p[P_MODEL];
     bpm = song.g[G_BPM];
     sel(1);
-    check("SELECT on HOME (mode 2): COMP (HOME 2/3), the engine and BPM unchanged",
+    check("SELECT on HOME (mode 2): COMP (HOME 2/6), the engine and BPM unchanged",
           !ui.home && cur_page()->fam == FAM_HOME && page_id(cur_page(), 0) == G_CSRC &&
               (uint32_t)TSEL->p[P_MODEL] == m0 && song.g[G_BPM] == bpm);
     sel(1);
-    check("SELECT again: COMP (HOME 3/3)", page_id(cur_page(), 0) == G_CATK);
+    check("SELECT again: COMP (HOME 3/6)", page_id(cur_page(), 0) == G_CATK);
     sel(1);
-    check("SELECT at the last page: stays", page_id(cur_page(), 0) == G_CATK);
+    sel(1);
+    sel(1);
+    check("SELECT on: the master bus (M.EQ, GLUE, M.OUT: HOME 4/6 .. 6/6; strip.c)", page_id(cur_page(), 0) == G_BMKUP);
+    sel(1);
+    check("SELECT at the last page: stays", page_id(cur_page(), 0) == G_BMKUP);
+    sel(-1);
+    sel(-1);
+    sel(-1);
+    check("SELECT back three times: COMP (HOME 3/6)", page_id(cur_page(), 0) == G_CATK);
     sel(-1);
     sel(-1);
     check("SELECT back twice: the HOME screen (mode 2)", ui.home);
     sel(-1);
-    check("SELECT back on HOME 1/3: stays, the engine unchanged", ui.home && (uint32_t)TSEL->p[P_MODEL] == m0);
+    check("SELECT back on HOME 1/6: stays, the engine unchanged", ui.home && (uint32_t)TSEL->p[P_MODEL] == m0);
     tap(B_FX);
     check("FX opens on FILTER 1/2", str_eq(cur_page()->title, "FILTER") && page_id(cur_page(), 0) == P_FTYPE);
     sel(1);                                          /* FILTER 2/2 */
@@ -781,11 +789,11 @@ static void test_comp_pages(void)
     tap(B_HOME);
     check("HOME from FX: the HOME screen (1/3, the mode last shown)", ui.home);
     sel(1);
-    check("SELECT: COMP (HOME 2/3: SRC THRSH RATIO REL), HOME lit",
+    check("SELECT: COMP (HOME 2/6: SRC THRSH RATIO REL), HOME lit",
           !ui.home && str_eq(cur_page()->title, "COMP") && cur_page()->fam == FAM_HOME && cur_page()->id[0] == G_CSRC &&
-              fam_pages(FAM_HOME, &pos) == 2u && pos == 1u && led_lit(panel.btn[B_HOME]));
+              fam_pages(FAM_HOME, &pos) == 5u && pos == 1u && led_lit(panel.btn[B_HOME]));
     sel(1);
-    check("SELECT again: COMP (HOME 3/3: ATK KNEE MKUP)", !ui.home && cur_page()->id[0] == G_CATK);
+    check("SELECT again: COMP (HOME 3/6: ATK KNEE MKUP)", !ui.home && cur_page()->id[0] == G_CATK);
     tap(B_HOME);
     check("a HOME tap on COMP: back to the HOME screen (mode 2)", ui.home);
     sel(1);
@@ -4485,8 +4493,8 @@ static void test_screens(void)
             if (pg->fam == FAM_MIX) {                /* HOME's TRACKS mode: HOME (toggles) */
                 tap(B_HOME);
                 continue;
-            } else if (pg->fam == FAM_HOME) {        /* COMP: SELECT from HOME's second mode */
-                if (ui.home || comp_mode())
+            } else if (pg->fam == FAM_HOME) {        /* COMP, the master bus: SELECT from HOME's second mode */
+                if (ui.home || cur_page()->fam == FAM_HOME)
                     sel(1);
                 else
                     tap(B_HOME);

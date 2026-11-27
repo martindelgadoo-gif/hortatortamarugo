@@ -56,9 +56,12 @@ typedef struct {
 } proj_trk_t;
 #define PROJ_XP (P_SATK - P_NSTORED)            /* the parameters past the block: 7 (KEYF, SRR, the INSERT) */
 #define PROJ_XP2 (P_SPLAY - P_SATK)             /* .. and after them (xp2: the SAMPLE model's ATK SUS REL LOOP) */
-#define PROJ_XP3 (P_COUNT - P_SPLAY)            /* .. (xp3: its PLAY CUT) */
-typedef char proj_xp_fit[PROJ_XP == 7 && PROJ_XP2 == 4 && PROJ_XP3 == 2 && P_NSTORED == 69 ? 1 : -1];   /* (FDRE's
-                                                                    * block: 69; xp 56 B, xp2 32 B, xp3 16 B of rsv_mo's) */
+#define PROJ_XP3 (P_PON - P_SPLAY)              /* .. (xp3: its PLAY CUT) */
+#define PROJ_XP4 (P_COUNT - P_PON)              /* .. (xp4, the sampler fork: PUNCH ON ATK SUS COMP MIX, EQ HPF LOW HIGH LPF) */
+#define PROJ_XG (G_COUNT - G_MLOW)              /* the globals after G_DMODE (xg, the sampler fork: the master bus) */
+typedef char proj_xp_fit[PROJ_XP == 7 && PROJ_XP2 == 4 && PROJ_XP3 == 2 && PROJ_XP4 == 9 && PROJ_XG == 11 &&
+                         P_NSTORED == 69 ? 1 : -1];   /* (FDRE's block: 69; xp 56 B, xp2 32 B, xp3 16 B, xp4 72 B and
+                                                       * xg 11 B of rsv_mo's) */
 /* a parameter past the block as stored (0 = the power-on value) */
 static uint8_t proj_xp_enc(uint32_t id, int32_t v) { return (uint8_t)(clamp(v, -128, 255) - TP[id].def); }
 typedef struct {
@@ -75,7 +78,11 @@ typedef struct {
     uint8_t xp2[NTRK][PROJ_XP2];                /* FDRG (2026-11-03): ATK SUS REL LOOP (proj_xp_enc; 0 in every record
                                                  * before them: the power-on values; an older firmware ignores them) */
     uint8_t xp3[NTRK][PROJ_XP3];                /* FDRG (1.0.0): PLAY CUT (as xp2; 0 before them: KEY, OFF) */
-    uint8_t rsv_mo[504 - NTRK * (PROJ_XP + PROJ_XP2 + PROJ_XP3)];   /* FDRF: reserved, 0 */
+    uint8_t xp4[NTRK][PROJ_XP4];                /* FDRG (the sampler fork): PUNCH and EQ (as xp2; 0 in every record before
+                                                 * them: their power-on values, OFF; another firmware ignores them) */
+    uint8_t xg[PROJ_XG];                        /* .. the master bus' globals (each as its offset from its power-on value,
+                                                 * GP def: 0 = as before, every stage OFF) */
+    uint8_t rsv_mo[504 - NTRK * (PROJ_XP + PROJ_XP2 + PROJ_XP3 + PROJ_XP4) - PROJ_XG];   /* FDRF: reserved, 0 */
     chain_config_t song;                        /* FDR9: the song (song.c) */
     char name[NAME_LEN];                        /* FDR9: the name (NAME_SET, 0-padded; "" = none) */
     uint16_t pre[NTRK];                         /* FDRD: each track's preset: a factory one's uid, 0x8000 | a user
@@ -87,7 +94,8 @@ typedef char project_size[sizeof(project_t) == 3840u ? 1 : -1];
 static int16_t proj_xp_get(const project_t *p, uint32_t k, uint32_t id)   /* track k's parameter id past the block */
 {
     return (int16_t)(TP[id].def + (int8_t)(id < P_SATK ? p->xp[k][id - P_NSTORED]
-                                           : id < P_SPLAY ? p->xp2[k][id - P_SATK] : p->xp3[k][id - P_SPLAY]));
+                                           : id < P_SPLAY ? p->xp2[k][id - P_SATK]
+                                           : id < P_PON ? p->xp3[k][id - P_SPLAY] : p->xp4[k][id - P_PON]));
 }
 static void proj_xp_set(project_t *p, uint32_t k, uint32_t id, int32_t v)   /* .. stored */
 {
@@ -95,8 +103,10 @@ static void proj_xp_set(project_t *p, uint32_t k, uint32_t id, int32_t v)   /* .
         p->xp[k][id - P_NSTORED] = proj_xp_enc(id, v);
     else if (id < P_SPLAY)
         p->xp2[k][id - P_SATK] = proj_xp_enc(id, v);
-    else
+    else if (id < P_PON)
         p->xp3[k][id - P_SPLAY] = proj_xp_enc(id, v);
+    else
+        p->xp4[k][id - P_PON] = proj_xp_enc(id, v);
 }
 /* an FDRF (or older) record's tracks as FDRG's: the parameters out of steps 0..6's spare bytes, every micro 0 */
 static void proj_xp_move(project_t *q)
@@ -111,8 +121,13 @@ static void proj_xp_move(project_t *q)
 }
 /* global i of a record: the block (G_NSTORED), past it G_DMODE in the reserved byte rsv[0] (0 in every record before
  * it: NORMAL) */
-static int16_t proj_g(const project_t *p, uint32_t i) { return i < G_NSTORED ? p->g[i] : (int16_t)p->rsv[0]; }
-typedef char proj_g_fit[G_COUNT - G_NSTORED == 1 ? 1 : -1];   /* (one reserved byte used: rsv[1..2] free) */
+static int16_t proj_g(const project_t *p, uint32_t i)
+{
+    return i < G_NSTORED ? p->g[i] : i < G_MLOW ? (int16_t)p->rsv[0] : (int16_t)(GP[i].def + (int8_t)p->xg[i - G_MLOW]);
+}
+static uint8_t proj_xg_enc(uint32_t i, int32_t v) { return (uint8_t)(clamp(v, -128, 255) - GP[i].def); }   /* (xg) */
+typedef char proj_g_fit[G_MLOW - G_NSTORED == 1 ? 1 : -1];   /* (one reserved byte used: rsv[1..2] free; the master
+                                                              * bus in xg) */
 project_t proj_slot[4] __attribute__((section(".noinit")));
 /* FDRE (0.23.x): FDRF's layout with the motion (128 events) where FDRF has its bank link */
 typedef struct {
@@ -641,6 +656,8 @@ static __attribute__((noinline)) void proj_image(project_t *p, uint32_t slot, in
             p->g[i] = song.g[i];
         p->sel = song.sel;
         p->rsv[0] = (uint8_t)song.g[G_DMODE];          /* the globals past the block (proj_g) */
+        for (i = G_MLOW; i < G_COUNT; i++)
+            p->xg[i - G_MLOW] = proj_xg_enc(i, song.g[i]);   /* .. the master bus (strip.c) */
     }
     p->magic = PROJ_MAGIC;
     p->size = sizeof *p;
@@ -987,6 +1004,9 @@ static __attribute__((noinline)) void proj_tracks_in(const project_t *p, int cue
     for (k = 0, i = 0; k < NTRK; k++)                   /* RESON on 4 tracks at most: the first four keep it */
         if (trk[k].p[P_RMODEL] != RS_OFF && ++i > RS_MAXTRK)
             trk[k].p[P_RMODEL] = RS_OFF;
+    for (k = 0, i = 0; k < NTRK; k++)                   /* PUNCH on PUNCH_MAXTRK tracks at most: the first ones keep it */
+        if (trk[k].p[P_PON] && ++i > PUNCH_MAXTRK)
+            trk[k].p[P_PON] = 0;
     for (k = 0, i = 0; k < NTRK; k++)                   /* ACID on 2 tracks at most: the first two keep it, the
                                                          * others get their power-on kit model (with its sound) */
         if ((uint32_t)trk[k].p[P_MODEL] == DM_ACID && ++i > ACID_MAXTRK) {
@@ -1163,7 +1183,7 @@ static int cue_out_fits(const var_bank_t *b, uint32_t copy)
 /* record p's tracks' knobs, in their ranges, the caps applied (as proj_tracks_in leaves them) -> o; presets -> pre */
 static void cue_stage_knobs(const project_t *p, int16_t o[NTRK][P_COUNT], uint16_t *pre, uint8_t *pre_ed)
 {
-    uint32_t i, k, nr = 0, na = 0, nc = 0, nm = 0;
+    uint32_t i, k, nr = 0, na = 0, nc = 0, nm = 0, np = 0;
     for (k = 0; k < NTRK; k++) {
         const proj_trk_t *s = &p->t[k];
         uint32_t m = (uint32_t)clamp(s->p[P_MODEL], 0, NMODELS - 1);
@@ -1178,6 +1198,8 @@ static void cue_stage_knobs(const project_t *p, int16_t o[NTRK][P_COUNT], uint16
         pre_ed[k] = p->pre_ed[k] ? 1u : 0u;
         if (o[k][P_RMODEL] != RS_OFF && ++nr > RS_MAXTRK)
             o[k][P_RMODEL] = RS_OFF;
+        if (o[k][P_PON] && ++np > PUNCH_MAXTRK)        /* (strip.c: PUNCH's cap, as proj_tracks_in) */
+            o[k][P_PON] = 0;
         if (m == DM_ACID && ++na > ACID_MAXTRK) {     /* (as drum_set_model without a preset: its edit defaults) */
             m = KIT_DEF[k][0];
             o[k][P_MODEL] = (int16_t)m;
